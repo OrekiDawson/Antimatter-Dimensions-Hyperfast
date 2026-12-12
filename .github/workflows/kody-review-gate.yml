@@ -220,16 +220,20 @@ jobs:
           }
 
           socket_receipts() {
-            local checks
-            checks="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?filter=all&per_page=100")" ||
-              return 1
-            jq -ce --arg sha "$sha" '
-              [.[].check_runs[] | select(.head_sha == $sha and .app.id == 156372)] as $socket |
-              ["Socket Security: Pull Request Alerts", "Socket Security: Project Report"] |
-              map(. as $check | [$socket[] | select(.name == $check)] | max_by(.id)) |
-              select(all(.[]; .status == "completed" and .conclusion == "success")) |
-              map({id, completed_at})
-            ' <<< "$checks"
+            local name checks receipt
+            for name in 'Socket Security: Pull Request Alerts' 'Socket Security: Project Report'; do
+              checks="$(gh api --method GET --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" \
+                -f "check_name=$name" -f filter=all -F per_page=100)" || return 1
+              receipt="$(jq -ce --arg sha "$sha" --arg name "$name" '
+                [.[].check_runs[] |
+                  select(.head_sha == $sha and .app.id == 156372 and .name == $name)] |
+                max_by(.id) |
+                select(.status == "completed" and .conclusion == "success") |
+                {id, completed_at}
+              ' <<< "$checks")" || return 1
+              printf '%s\n' "$receipt"
+            done
           }
           evidence_is_current() {
             local current_socket
@@ -255,11 +259,16 @@ jobs:
               jq -e --arg subject "$merge_subject" '.decision == "eligible" and .subject == $subject and $subject != ""' \
                 <<< "$preview" >/dev/null; then
               rules="$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main")" || publish_with_merge_error
-              if jq -e 'any(.[]; .type == "required_status_checks" and
-                  .parameters.strict_required_status_checks_policy == true and
-                any(.parameters.required_status_checks[];
-                  (.context == "Kody Review Gate" and .integration_id == 15368) or
-                  (.context == "Kody Code Review" and .integration_id == 413034)))' <<< "$rules" >/dev/null; then
+              # 保留平台独立的 Socket 门禁，让合并时重新判定最新安全结果。
+              if jq -e '
+                map(select(.type == "required_status_checks" and
+                  .parameters.strict_required_status_checks_policy == true) |
+                  .parameters.required_status_checks[]) as $strict |
+                any($strict[]; (.context == "Kody Review Gate" and .integration_id == 15368) or
+                  (.context == "Kody Code Review" and .integration_id == 413034)) and
+                all(["Socket Security: Pull Request Alerts", "Socket Security: Project Report"][];
+                  . as $name | any($strict[]; .context == $name and .integration_id == 156372))
+              ' <<< "$rules" >/dev/null; then
                 strict=true
               fi
             fi
