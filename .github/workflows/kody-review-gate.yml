@@ -235,10 +235,47 @@ jobs:
               printf '%s\n' "$receipt"
             done
           }
+          required_rules_snapshot() {
+            local active ruleset_ids ruleset_id ruleset verified='[]'
+            active="$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100")" || return 1
+            # 使用 JSON 数组，空结果是尚未配置，仍要撤销旧回执。
+            ruleset_ids="$(jq -cer '
+              [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
+                .ruleset_id | select(type == "number" and . > 0)] | unique
+            ' <<< "$active")" || return 1
+            while IFS= read -r ruleset_id; do
+              [[ "$ruleset_id" =~ ^[1-9][0-9]*$ ]] || continue
+              ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || return 1
+              if jq -e --argjson id "$ruleset_id" --argjson active "$active" '
+                .id == $id and .enforcement == "active" and .target == "branch" and .bypass_actors == [] and
+                ([.rules[] | select(.type == "required_status_checks") | .parameters] | sort) ==
+                ([$active[] | .[] |
+                  select(.type == "required_status_checks" and .ruleset_id == $id and
+                         .ruleset_source_type == "Repository") | .parameters] | sort)
+              ' <<< "$ruleset" >/dev/null; then
+                verified="$(jq -c --argjson ruleset "$ruleset" '. + [$ruleset |
+                  {id, checks: [.rules[] | select(.type == "required_status_checks") | .parameters]}]' \
+                  <<< "$verified")" || return 1
+              fi
+            done < <(jq -r '.[]' <<< "$ruleset_ids")
+            jq -ce '
+              [.[] | .checks[]] as $checks |
+              select(any($checks[]; .strict_required_status_checks_policy == true and
+                any(.required_status_checks[];
+                  (.context == "Kody Review Gate" and .integration_id == 15368) or
+                  (.context == "Kody Code Review" and .integration_id == 413034))) and
+              all(["Socket Security: Pull Request Alerts", "Socket Security: Project Report"][];
+                . as $name | any($checks[].required_status_checks[];
+                  .context == $name and .integration_id == 156372)))
+            ' <<< "$verified"
+          }
           evidence_is_current() {
-            local current_socket
+            local current_socket current_rules
             current_socket="$(socket_receipts)" || return 1
-            [[ "$current_socket" == "$verified_socket" ]] && reference_is_current
+            current_rules="$(required_rules_snapshot)" || return 1
+            [[ "$current_socket" == "$verified_socket" && "$current_rules" == "$verified_rules" ]] &&
+              reference_is_current
           }
           publish_with_merge_error() {
             # 测试合并引用不可读也不能让 HEAD 沿用旧的一轮结论。
@@ -258,34 +295,7 @@ jobs:
             if [[ "$DEPENDABOT_GATE" == enabled && -n "$preview" ]] &&
               jq -e --arg subject "$merge_subject" '.decision == "eligible" and .subject == $subject and $subject != ""' \
                 <<< "$preview" >/dev/null; then
-              rules="$(gh api --paginate --slurp \
-                "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100")" || publish_with_merge_error
-              ruleset_ids="$(jq -er '
-                [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
-                  .ruleset_id | select(type == "number" and . > 0)] | unique | .[]
-              ' <<< "$rules")" || publish_with_merge_error
-              enforced='[]'
-              while IFS= read -r ruleset_id; do
-                [[ "$ruleset_id" =~ ^[1-9][0-9]*$ ]] || continue
-                ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || continue
-                if jq -e --argjson id "$ruleset_id" '
-                  .id == $id and .enforcement == "active" and .target == "branch" and .bypass_actors == []
-                ' <<< "$ruleset" >/dev/null; then
-                  enforced="$(jq -c --argjson id "$ruleset_id" '. + [$id]' <<< "$enforced")"
-                fi
-              done <<< "$ruleset_ids"
-              # 基线约束及独立安全检查可以来自不同的无绕过仓库 Ruleset。
-              if jq -e --argjson enforced "$enforced" '
-                [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
-                  .ruleset_id as $id | select($enforced | index($id)) | .parameters] as $checks |
-                any($checks[]; .strict_required_status_checks_policy == true and
-                  any(.required_status_checks[];
-                    (.context == "Kody Review Gate" and .integration_id == 15368) or
-                    (.context == "Kody Code Review" and .integration_id == 413034))) and
-                all(["Socket Security: Pull Request Alerts", "Socket Security: Project Report"][];
-                  . as $name | any($checks[].required_status_checks[];
-                    .context == $name and .integration_id == 156372))
-              ' <<< "$rules" >/dev/null; then
+              if verified_rules="$(required_rules_snapshot)"; then
                 strict=true
               fi
             fi
