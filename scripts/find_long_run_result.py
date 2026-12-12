@@ -28,7 +28,7 @@ def request_github(endpoint, *options, allow_missing=False):
         return response.stdout
     detail = response.stderr.decode("utf-8", errors="replace").strip()
     if allow_missing and re.search(r"\(HTTP (?:404|410)\)$", detail):
-        print(f"历史长跑证据已不可用：{endpoint}", file=sys.stderr)
+        print(f"GitHub 对象已不可用：{endpoint}", file=sys.stderr)
         return None
     raise RuntimeError(f"GitHub 查询失败：{endpoint}：{detail}")
 

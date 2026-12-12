@@ -12,7 +12,9 @@ on:
       - src-tauri/Cargo.lock
       - deny.toml
       - scripts/check-npm-dependencies.mjs
+      - scripts/check_dependabot_review.py
       - scripts/tests/npm-dependencies.test.mjs
+      - scripts/tests/test_dependabot_review.py
       - .github/dependabot.yml
       - .github/workflows/dependency-validation.yml
   workflow_dispatch:
@@ -34,6 +36,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: 测试可信机器人和依赖回执
+        run: python3 -B -m unittest discover -s scripts/tests -p test_dependabot_review.py
       - id: paths
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -111,7 +115,8 @@ jobs:
         if: needs.scope.outputs[matrix.scope] == 'true'
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - name: 审计锁定 Rust 依赖
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         if: needs.scope.outputs[matrix.scope] == 'true'
         with:
           manifest-path: ${{ matrix.manifest }}
