@@ -211,4 +211,5 @@ if __name__ == "__main__":
     number = int(sys.argv[1])
     source = sys.argv[2]
     decision, subject, summary = evaluate(repository, int(os.environ["GITHUB_REPOSITORY_ID"]), number, source)
-    print(json.dumps({"decision": decision, "subject": subject, "summary": summary}, ensure_ascii=False))
+    base = github(f"repos/{repository}/git/commits/{subject}")["parents"][0]["sha"] if decision == "eligible" else ""
+    print(json.dumps({"decision": decision, "subject": subject, "base": base, "summary": summary}, ensure_ascii=False))

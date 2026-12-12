@@ -118,6 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ matrix.candidate.number }}
           SHA: ${{ matrix.candidate.sha }}
+          DEPENDABOT_GATE: ${{ vars.DEPENDABOT_REVIEW_GATE }}
         run: |
           set -euo pipefail
           number="$NUMBER"
@@ -142,8 +143,11 @@ jobs:
             summary="${summary:-独立校验器异常退出，详见执行日志。}"
           fi
           preview=''
-          if [[ "$result" == failure ]] && jq -e '.state == "open" and .draft == false and .user.id == 49699333' <<< "$pr" >/dev/null; then
-            # 可信主干只对 GitHub 元数据和已生成回执做读取核验。原生合并规则仍仲裁。
+          bot_candidate=false
+          if jq -e '.state == "open" and .draft == false and .user.id == 49699333' <<< "$pr" >/dev/null; then
+            bot_candidate=true
+          fi
+          if [[ "$result" == failure && "$bot_candidate" == true ]]; then
             if ! preview="$(timeout --kill-after=5s 45s python3 -B scripts/check_dependabot_review.py "$number" "$sha")"; then
               preview='{"decision":"unavailable","summary":"保留原生审查结果。"}'
             fi
@@ -157,13 +161,172 @@ jobs:
             jq -r --arg sha "$sha" '"依赖例外预检：" + .decision + " · HEAD " + $sha + " · " + .summary' \
               <<< "$preview" >> "$GITHUB_STEP_SUMMARY"
           fi
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=Kody%20Review%20Gate&per_page=100" \
-            --jq '[.check_runs[] | select(.app.slug == "github-actions" and .name == "Kody Review Gate")] | max_by(.id).id // empty')"
-          if [[ -n "$existing" ]]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$existing" \
-              -f status=completed -f "conclusion=$result" -f "output[title]=$name" -f "output[summary]=$summary" >/dev/null
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" \
-              -f "name=$name" -f "head_sha=$sha" -f status=completed -f "conclusion=$result" \
-              -f "output[title]=$name" -f "output[summary]=$summary" >/dev/null
+
+          read_gate_runs() {
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/commits/$1/check-runs?check_name=Kody%20Review%20Gate&filter=all&per_page=100" |
+              jq -ce '[.[].check_runs[] | select(.app.id == 15368 and .name == "Kody Review Gate")]'
+          }
+          publish() {
+            local target="$1" conclusion="$2" title="$3" detail="$4" mode="${5:-upsert}"
+            local runs changed id
+            local -a args=(-f status=completed -f "conclusion=$conclusion"
+              -f "output[title]=$title" -f "output[summary]=$detail")
+            runs="$(read_gate_runs "$target")" || return 1
+            changed="$(jq -r --arg conclusion "$conclusion" --arg title "$title" --arg detail "$detail" '
+              .[] | select(.status != "completed" or .conclusion != $conclusion or
+                          .output.title != $title or .output.summary != $detail) | .id
+            ' <<< "$runs")" || return 1
+            if [[ -n "$changed" ]]; then
+              while IFS= read -r id; do
+                gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" "${args[@]}" >/dev/null || return 1
+              done <<< "$changed"
+            elif [[ "$runs" == '[]' && "$mode" != existing-only ]]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f "name=$name" \
+                -f "head_sha=$target" "${args[@]}" >/dev/null || return 1
+            fi
+          }
+
+          revoke() {
+            local target="$1" reason="$2" mode="${3:-upsert}" attempt runs
+            for attempt in 1 2 3; do
+              if publish "$target" failure "$name" "$reason" "$mode" &&
+                runs="$(read_gate_runs "$target")" &&
+                jq -e --arg mode "$mode" '
+                  (length > 0 or $mode == "existing-only") and
+                  all(.[]; .status == "completed" and .conclusion == "failure")
+                ' <<< "$runs" >/dev/null; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          read_merge_ref() {
+            # 查询完全匹配的引用。缺失返回空值，访问失败继续传播。
+            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/pull/$number/merge" \
+              --jq "[.[] | select(.ref == \"refs/pull/$number/merge\")] | .[0].object.sha // empty"
+          }
+          reference_is_current() {
+            local current current_base current_merge
+            current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")" || return 1
+            current_base="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" || return 1
+            current_merge="$(read_merge_ref)" || return 1
+            [[ "$current_base" == "$base" && "$current_merge" == "$merge_subject" ]] || return 1
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+              .state == "open" and .draft == false and .head.sha == $sha and
+              .base.ref == "main" and .base.repo.full_name == $repo
+            ' <<< "$current" >/dev/null
+          }
+
+          socket_receipts() {
+            local name checks receipt
+            for name in 'Socket Security: Pull Request Alerts' 'Socket Security: Project Report'; do
+              checks="$(gh api --method GET --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" \
+                -f "check_name=$name" -f filter=all -F per_page=100)" || return 1
+              receipt="$(jq -ce --arg sha "$sha" --arg name "$name" '
+                [.[].check_runs[] |
+                  select(.head_sha == $sha and .app.id == 156372 and .name == $name)] |
+                max_by(.id) |
+                select(.status == "completed" and .conclusion == "success") |
+                {id, completed_at}
+              ' <<< "$checks")" || return 1
+              printf '%s\n' "$receipt"
+            done
+          }
+          required_rules_snapshot() {
+            local active candidate_rules ruleset_ids ruleset_id ruleset verified='[]'
+            active="$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100")" || return 1
+            candidate_rules="$(jq -ce '
+              [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
+                select(any(.parameters.required_status_checks[];
+                  (.context == "Kody Review Gate" and .integration_id == 15368) or
+                  (.context == "Kody Code Review" and .integration_id == 413034) or
+                  ((.context == "Socket Security: Pull Request Alerts" or
+                    .context == "Socket Security: Project Report") and .integration_id == 156372))) |
+                .parameters.required_status_checks |= sort_by(.context, .integration_id)]
+            ' <<< "$active")" || return 1
+            # 空结果是尚未配置，仍要撤销旧回执。
+            ruleset_ids="$(jq -r '[.[].ruleset_id | select(type == "number" and . > 0)] | unique | .[]' \
+              <<< "$candidate_rules")" || return 1
+            while IFS= read -r ruleset_id; do
+              [[ "$ruleset_id" =~ ^[1-9][0-9]*$ ]] || continue
+              ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || continue
+              if jq -e --argjson id "$ruleset_id" --argjson active "$candidate_rules" '
+                .id == $id and .enforcement == "active" and .target == "branch" and .bypass_actors == [] and
+                ([.rules[] | select(.type == "required_status_checks") | .parameters |
+                  .required_status_checks |= sort_by(.context, .integration_id)] | sort) ==
+                ([$active[] | select(.ruleset_id == $id) | .parameters] | sort)
+              ' <<< "$ruleset" >/dev/null; then
+                verified="$(jq -c --argjson id "$ruleset_id" --argjson active "$candidate_rules" '
+                  . + [{id: $id, checks: ([$active[] | select(.ruleset_id == $id) | .parameters] | sort)}]
+                ' <<< "$verified")" || return 1
+              fi
+            done <<< "$ruleset_ids"
+            jq -ce '
+              [.[] | .checks[]] as $checks |
+              select(any($checks[]; .strict_required_status_checks_policy == true and
+                any(.required_status_checks[];
+                  (.context == "Kody Review Gate" and .integration_id == 15368) or
+                  (.context == "Kody Code Review" and .integration_id == 413034))) and
+              all(["Socket Security: Pull Request Alerts", "Socket Security: Project Report"][];
+                . as $name | any($checks[].required_status_checks[];
+                  .context == $name and .integration_id == 156372)))
+            ' <<< "$verified"
+          }
+          evidence_is_current() {
+            local current_socket current_rules
+            current_socket="$(socket_receipts)" || return 1
+            current_rules="$(required_rules_snapshot)" || return 1
+            [[ "$current_socket" == "$verified_socket" && "$current_rules" == "$verified_rules" ]] &&
+              reference_is_current
+          }
+          publish_with_merge_error() {
+            # 测试合并引用不可读也不能让 HEAD 沿用旧的一轮结论。
+            publish "$sha" "$result" "$name" "$summary" ||
+              echo '::error::写入当前 HEAD 审查结果失败'
+            echo '::error::测试合并回执不可确认，等待下次对账。'
+            exit 1
+          }
+
+          if [[ "$bot_candidate" == true ]]; then
+            merge_subject="$(read_merge_ref)" || publish_with_merge_error
+            if [[ -n "$merge_subject" && ( ! "$merge_subject" =~ ^[0-9a-f]{40}$ || "$merge_subject" == "$sha" ) ]]; then
+              echo '::error::无效的测试合并提交'
+              publish_with_merge_error
+            fi
+            strict=false
+            if [[ "$DEPENDABOT_GATE" == enabled && -n "$preview" ]] &&
+              jq -e --arg subject "$merge_subject" '.decision == "eligible" and .subject == $subject and $subject != ""' \
+                <<< "$preview" >/dev/null; then
+              if verified_rules="$(required_rules_snapshot)"; then
+                strict=true
+              fi
+            fi
+            if [[ "$strict" == true ]]; then
+              base="$(jq -er '.base | select(test("^[0-9a-f]{40}$"))' <<< "$preview")" || publish_with_merge_error
+              merge="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$merge_subject")" || publish_with_merge_error
+              if jq -e --arg base "$base" --arg head "$sha" '[.parents[].sha] == [$base, $head]' \
+                <<< "$merge" >/dev/null && verified_socket="$(socket_receipts)" && reference_is_current; then
+                title='可信依赖更新 · Kody 不适用'
+                detail="$(jq -r .summary <<< "$preview")"
+                if publish "$sha" neutral "$title" "$detail" && evidence_is_current &&
+                  publish "$merge_subject" neutral "$title" "$detail" && evidence_is_current; then
+                  exit 0
+                fi
+                # GitHub 优先读取测试合并提交的回执。并发变化或部分失败时撤销已发布例外。
+                reason='资格核验期间引用或回执发生变化。'
+                revoke "$merge_subject" "$reason" existing-only ||
+                  echo '::error::撤销测试合并回执失败，将由定时对账复核'
+                revoke "$sha" "$reason" ||
+                  echo '::error::撤销 HEAD 回执失败，将由定时对账复核'
+                exit 1
+              fi
+            fi
+            if [[ -n "$merge_subject" ]]; then
+              publish "$merge_subject" "$result" "$name" "$summary" existing-only || publish_with_merge_error
+            fi
           fi
+          publish "$sha" "$result" "$name" "$summary"
