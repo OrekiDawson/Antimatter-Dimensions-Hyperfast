@@ -285,6 +285,7 @@ player.challenge.eternity.unlocked = 0;
   const savedRealEternityAllowed = A.realEternityAllowed;
   const purchases = [];
   let started = 0;
+  let entryPurchase;
   let buyableIds = [5];
   let ownsStudy181 = false;
   player.challenge.eternity.unlocked = 0;
@@ -295,7 +296,11 @@ player.challenge.eternity.unlocked = 0;
     get maxCompletions() { return 5; },
     get isRunning() { return false; },
     get isUnlocked() { return player.challenge.eternity.unlocked === id; },
-    start() { started = id; return true; },
+    start(_auto, onEntryEternity) {
+      started = id;
+      entryPurchase = onEntryEternity;
+      return true;
+    },
   }), { isRunning: false });
   globalThis.TimeStudy = Object.assign(
     id => ({
@@ -350,6 +355,20 @@ player.challenge.eternity.unlocked = 0;
       (!deferred || (!purchases.includes("ec:7") && !purchases.includes("ec:9"))),
     `advanced=${advanced} started=${started} purchases=${purchases.join(",")}`);
   }
+  for (const [label, challenge, completions, realities, expected] of [
+    ["首次现实前的首档 EC2 接续购买时间维度", 2, 0, 0, true],
+    ["后续 EC2 档位保持原入场顺序", 2, 1, 0, false],
+    ["现实后 EC2 保持原入场顺序", 2, 0, 1, false],
+    ["其他挑战保持原入场顺序", 3, 0, 0, false],
+  ]) {
+    env.ecCompletions = [1, completions, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    player.realities = realities;
+    player.challenge.eternity.unlocked = challenge;
+    entryPurchase = undefined;
+    check(label, A.buyEcStudiesAndStart() === true && started === challenge &&
+      (typeof entryPurchase === "function") === expected);
+  }
+
   TimeStudy.dilation = { isBought: false };
   for (const [label, perk, unlocked, ec3CanBuy, expected] of [
     ["膨胀复兴已生效：为研究 181 先合法进入 EC3", true, 0, true, 3],
