@@ -350,6 +350,51 @@ player.challenge.eternity.unlocked = 0;
       (!deferred || (!purchases.includes("ec:7") && !purchases.includes("ec:9"))),
     `advanced=${advanced} started=${started} purchases=${purchases.join(",")}`);
   }
+  const savedPending = A.ecEntryPending;
+  const savedBuyStudy = TimeStudy.eternityChallenge;
+  const savedIP = Object.getOwnPropertyDescriptor(Currency, "infinityPoints");
+  const savedCanCrunch = Object.getOwnPropertyDescriptor(Player, "canCrunch");
+  const savedCrunchGain = globalThis.gainedInfinityPoints;
+  const savedGalaxyCost = Object.getOwnPropertyDescriptor(ReplicantiUpgrade.galaxies, "cost");
+  let gain;
+  let canCrunch;
+  let affordable;
+  let pending;
+  A.ecEntryPending = () => pending;
+  TimeStudy.eternityChallenge = id => Object.assign(savedBuyStudy(id), { isAffordable: id !== 6 || affordable });
+  Object.defineProperty(Currency, "infinityPoints", {
+    configurable: true, value: { value: new Decimal(10) }
+  });
+  Object.defineProperty(Player, "canCrunch", { configurable: true, get: () => canCrunch });
+  Object.defineProperty(ReplicantiUpgrade.galaxies, "cost", { configurable: true, value: new Decimal(100) });
+  globalThis.gainedInfinityPoints = () => new Decimal(gain);
+  for (const scenario of [
+    { label: "EC6：收益恰好够买星系上限时暂缓 EC7", gain: 90, expected: 0 },
+    { label: "EC6：收益不足时可继续 EC7", gain: 89, expected: 7 },
+    { label: "EC6：不能坍缩时可继续 EC7", gain: 90, canCrunch: false, expected: 7 },
+    { label: "EC6：研究买不起时可继续 EC7", gain: 90, affordable: false, expected: 7 },
+    { label: "EC6：尊重此前选择的 EC7", gain: 90, unlocked: 7, pending: false, expected: 7 },
+  ]) {
+    env.ecCompletions = [5, 5, 5, 5, 5, 0, 2, 0, 0, 0, 0, 0];
+    player.realities = 3;
+    player.challenge.eternity.unlocked = scenario.unlocked ?? 0;
+    ({ gain, canCrunch = true, affordable = true, pending = true } = scenario);
+    buyableIds = [7];
+    started = 0;
+    check(scenario.label, A.buyEcStudiesAndStart() === (scenario.expected !== 0) &&
+      started === scenario.expected, `started=${started}`);
+  }
+  A.ecEntryPending = savedPending;
+  TimeStudy.eternityChallenge = savedBuyStudy;
+  if (savedIP) Object.defineProperty(Currency, "infinityPoints", savedIP);
+  else delete Currency.infinityPoints;
+  if (savedCanCrunch) Object.defineProperty(Player, "canCrunch", savedCanCrunch);
+  else delete Player.canCrunch;
+  if (savedGalaxyCost) Object.defineProperty(ReplicantiUpgrade.galaxies, "cost", savedGalaxyCost);
+  else delete ReplicantiUpgrade.galaxies.cost;
+  if (savedCrunchGain) globalThis.gainedInfinityPoints = savedCrunchGain;
+  else delete globalThis.gainedInfinityPoints;
+
   player.realities = savedRealities;
   A.realEternityAllowed = savedRealEternityAllowed;
   if (savedPerk === undefined) delete globalThis.Perk;
