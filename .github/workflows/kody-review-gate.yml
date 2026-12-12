@@ -236,29 +236,35 @@ jobs:
             done
           }
           required_rules_snapshot() {
-            local active ruleset_ids ruleset_id ruleset verified='[]'
+            local active candidate_rules ruleset_ids ruleset_id ruleset verified='[]'
             active="$(gh api --paginate --slurp \
               "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100")" || return 1
-            # 使用 JSON 数组，空结果是尚未配置，仍要撤销旧回执。
-            ruleset_ids="$(jq -cer '
+            candidate_rules="$(jq -ce '
               [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
-                .ruleset_id | select(type == "number" and . > 0)] | unique
+                select(any(.parameters.required_status_checks[];
+                  (.context == "Kody Review Gate" and .integration_id == 15368) or
+                  (.context == "Kody Code Review" and .integration_id == 413034) or
+                  ((.context == "Socket Security: Pull Request Alerts" or
+                    .context == "Socket Security: Project Report") and .integration_id == 156372))) |
+                .parameters.required_status_checks |= sort_by(.context, .integration_id)]
             ' <<< "$active")" || return 1
+            # 空结果是尚未配置，仍要撤销旧回执。
+            ruleset_ids="$(jq -r '[.[].ruleset_id | select(type == "number" and . > 0)] | unique | .[]' \
+              <<< "$candidate_rules")" || return 1
             while IFS= read -r ruleset_id; do
               [[ "$ruleset_id" =~ ^[1-9][0-9]*$ ]] || continue
-              ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || return 1
-              if jq -e --argjson id "$ruleset_id" --argjson active "$active" '
+              ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || continue
+              if jq -e --argjson id "$ruleset_id" --argjson active "$candidate_rules" '
                 .id == $id and .enforcement == "active" and .target == "branch" and .bypass_actors == [] and
-                ([.rules[] | select(.type == "required_status_checks") | .parameters] | sort) ==
-                ([$active[] | .[] |
-                  select(.type == "required_status_checks" and .ruleset_id == $id and
-                         .ruleset_source_type == "Repository") | .parameters] | sort)
+                ([.rules[] | select(.type == "required_status_checks") | .parameters |
+                  .required_status_checks |= sort_by(.context, .integration_id)] | sort) ==
+                ([$active[] | select(.ruleset_id == $id) | .parameters] | sort)
               ' <<< "$ruleset" >/dev/null; then
-                verified="$(jq -c --argjson ruleset "$ruleset" '. + [$ruleset |
-                  {id, checks: [.rules[] | select(.type == "required_status_checks") | .parameters]}]' \
-                  <<< "$verified")" || return 1
+                verified="$(jq -c --argjson id "$ruleset_id" --argjson active "$candidate_rules" '
+                  . + [{id: $id, checks: ([$active[] | select(.ruleset_id == $id) | .parameters] | sort)}]
+                ' <<< "$verified")" || return 1
               fi
-            done < <(jq -r '.[]' <<< "$ruleset_ids")
+            done <<< "$ruleset_ids"
             jq -ce '
               [.[] | .checks[]] as $checks |
               select(any($checks[]; .strict_required_status_checks_policy == true and
