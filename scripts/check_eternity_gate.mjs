@@ -350,6 +350,23 @@ player.challenge.eternity.unlocked = 0;
       (!deferred || (!purchases.includes("ec:7") && !purchases.includes("ec:9"))),
     `advanced=${advanced} started=${started} purchases=${purchases.join(",")}`);
   }
+  TimeStudy.dilation = { isBought: false };
+  for (const [label, perk, unlocked, ec3CanBuy, expected] of [
+    ["膨胀复兴已生效：为研究 181 先合法进入 EC3", true, 0, true, 3],
+    ["膨胀复兴已生效：EC3 不可购买时继续 EC2", true, 0, false, 2],
+    ["膨胀复兴未生效：保留普通挑战顺序", false, 0, true, 2],
+    ["已经选定 EC2：保持已选挑战", true, 2, true, 2],
+  ]) {
+    env.ecCompletions = [5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    player.realities = 6;
+    player.challenge.eternity.unlocked = unlocked;
+    Perk.bypassECDilation.canBeApplied = perk;
+    buyableIds = ec3CanBuy ? [2, 3] : [2];
+    started = 0;
+    check(label, A.buyEcStudiesAndStart() === true && started === expected, `started=${started}`);
+  }
+  Perk.bypassECDilation.canBeApplied = false;
+
   const savedPending = A.ecEntryPending;
   const savedBuyStudy = TimeStudy.eternityChallenge;
   const savedIP = Object.getOwnPropertyDescriptor(Currency, "infinityPoints");
