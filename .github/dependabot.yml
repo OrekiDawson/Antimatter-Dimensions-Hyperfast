@@ -1,0 +1,66 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      playwright:
+        patterns: ["@playwright/*", "playwright*"]
+        update-types: [patch, minor]
+      npm-patch-minor:
+        patterns: ["*"]
+        update-types: [patch, minor]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # 首批保留一个 npm 槽位，其余生态在正式门禁验证后逐批启用。
+  - package-ecosystem: cargo
+    directories: [/crates/oreki-core, /src-tauri]
+    schedule:
+      interval: weekly
+      day: wednesday
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      tauri-family:
+        patterns: ["tauri", "tauri-*"]
+        update-types: [patch, minor]
+      cargo-patch-minor:
+        patterns: ["*"]
+        update-types: [patch, minor]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      actions-patch-minor:
+        patterns: ["*"]
+        update-types: [patch, minor]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]

@@ -13,13 +13,20 @@ from oreki_time import iso_utc, now_local
 
 
 ACTIVE_REPOSITORIES = (
-    "AD-Oreki-Edition",
+    "Antimatter-Dimensions-Hyperfast",
     "AD-Oreki-Edition-Web",
-    "AD-Oreki-Wiki",
+    "AD-Hyperfast-Wiki",
     "OrekiDawson.github.io",
 )
 ARCHIVED_ANDROID = "AD-Oreki-Edition-Android"
 OPEN_LIMIT = 5
+DEPENDABOT_ID = 49699333
+NPM_UPDATE_SLOTS = 1
+HISTORICAL_REPOSITORIES = {
+    "AD-Oreki-Edition": "Antimatter-Dimensions-Hyperfast",
+    "AD-Oreki-Edition-Workspace": "Antimatter-Dimensions-Hyperfast",
+    "AD-Oreki-Wiki": "AD-Hyperfast-Wiki",
+}
 HANDOFF_BATCH_SIZE = 20
 HANDOFF_BUDGET_SECONDS = 30
 GRAPHQL_INT_MAX = 2_147_483_647
@@ -29,7 +36,10 @@ OPEN_PULLS_QUERY = """
 query($repository: String!, $endCursor: String) {
   repository(owner: "OrekiDawson", name: $repository) {
     pullRequests(states: OPEN, first: 100, after: $endCursor) {
-      nodes { number title url headRefOid createdAt isDraft }
+      nodes {
+        number title url headRefOid createdAt isDraft
+        author { ... on Bot { databaseId } }
+      }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -55,6 +65,7 @@ def read_open_pulls(repository: str, observed_at: datetime) -> list[dict]:
                 "head_sha": pull["headRefOid"],
                 "created_at": pull["createdAt"],
                 "draft": pull["isDraft"],
+                "dependabot": (pull.get("author") or {}).get("databaseId") == DEPENDABOT_ID,
                 **lifecycle_age(created_at, observed_at),
             })
     return rows
@@ -119,9 +130,15 @@ def apply_handoffs(pulls: list[dict], handoffs: list[str], observed_at: datetime
         origin_match = PULL_REFERENCE.fullmatch(origin)
         if not separator or not successor_match or not origin_match or successor == origin:
             raise ValueError(f"无效的 PR 计时交接：{handoff}")
-        if successor_match[1] not in ACTIVE_REPOSITORIES:
+        successor_repo = HISTORICAL_REPOSITORIES.get(successor_match[1], successor_match[1])
+        origin_repo = HISTORICAL_REPOSITORIES.get(origin_match[1], origin_match[1])
+        successor = f"{successor_repo}#{successor_match[2]}"
+        origin = f"{origin_repo}#{origin_match[2]}"
+        if successor == origin:
+            raise ValueError(f"原 PR 与接续 PR 相同：{handoff}")
+        if successor_repo not in ACTIVE_REPOSITORIES:
             raise ValueError(f"接续 PR 不属于活跃队列：{successor}")
-        if origin_match[1] not in (*ACTIVE_REPOSITORIES, ARCHIVED_ANDROID):
+        if origin_repo not in (*ACTIVE_REPOSITORIES, ARCHIVED_ANDROID):
             raise ValueError(f"原 PR 不属于项目：{origin}")
         if successor in registered_handoffs:
             raise ValueError(f"重复登记接续 PR：{successor}")
@@ -179,13 +196,18 @@ def run_pr_lifecycle() -> int:
         archived = None
         archived_error = f"归档 Android 历史 PR 未能回读：{error}"
 
+    # 首批仅开启主工程 npm 版本更新。真实机器人 PR 出现后由 OPEN 计数接管同一席位。
+    pilot_occupied = any(row["repository"] == ACTIVE_REPOSITORIES[0] and row["dependabot"] for row in active)
+    bot_reserved = 0 if pilot_occupied else NPM_UPDATE_SLOTS
+    total_reserved = args.reserved + bot_reserved
     slot_allocation_blocked = bool(handoff_status["unverified_successors"])
     print(json.dumps({
         "observed_at": iso_utc(observed_at),
         "open_limit": OPEN_LIMIT,
         "open": len(active),
-        "reserved": args.reserved,
-        "available_slots": 0 if slot_allocation_blocked else max(0, OPEN_LIMIT - len(active) - args.reserved),
+        "reserved": total_reserved,
+        "dependabot_reserved": bot_reserved,
+        "available_slots": 0 if slot_allocation_blocked else max(0, OPEN_LIMIT - len(active) - total_reserved),
         "slot_allocation_blocked": slot_allocation_blocked,
         "pulls": sorted(active, key=lambda pull: -pull["age_seconds"]),
         "handoffs": handoff_status,
