@@ -258,16 +258,33 @@ jobs:
             if [[ "$DEPENDABOT_GATE" == enabled && -n "$preview" ]] &&
               jq -e --arg subject "$merge_subject" '.decision == "eligible" and .subject == $subject and $subject != ""' \
                 <<< "$preview" >/dev/null; then
-              rules="$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main")" || publish_with_merge_error
-              # 保留平台独立的 Socket 门禁，让合并时重新判定最新安全结果。
-              if jq -e '
-                map(select(.type == "required_status_checks" and
-                  .parameters.strict_required_status_checks_policy == true) |
-                  .parameters.required_status_checks[]) as $strict |
-                any($strict[]; (.context == "Kody Review Gate" and .integration_id == 15368) or
-                  (.context == "Kody Code Review" and .integration_id == 413034)) and
+              rules="$(gh api --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100")" || publish_with_merge_error
+              ruleset_ids="$(jq -er '
+                [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
+                  .ruleset_id | select(type == "number" and . > 0)] | unique | .[]
+              ' <<< "$rules")" || publish_with_merge_error
+              enforced='[]'
+              while IFS= read -r ruleset_id; do
+                [[ "$ruleset_id" =~ ^[1-9][0-9]*$ ]] || continue
+                ruleset="$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id")" || continue
+                if jq -e --argjson id "$ruleset_id" '
+                  .id == $id and .enforcement == "active" and .target == "branch" and .bypass_actors == []
+                ' <<< "$ruleset" >/dev/null; then
+                  enforced="$(jq -c --argjson id "$ruleset_id" '. + [$id]' <<< "$enforced")"
+                fi
+              done <<< "$ruleset_ids"
+              # 基线约束及独立安全检查可以来自不同的无绕过仓库 Ruleset。
+              if jq -e --argjson enforced "$enforced" '
+                [.[].[] | select(.type == "required_status_checks" and .ruleset_source_type == "Repository") |
+                  .ruleset_id as $id | select($enforced | index($id)) | .parameters] as $checks |
+                any($checks[]; .strict_required_status_checks_policy == true and
+                  any(.required_status_checks[];
+                    (.context == "Kody Review Gate" and .integration_id == 15368) or
+                    (.context == "Kody Code Review" and .integration_id == 413034))) and
                 all(["Socket Security: Pull Request Alerts", "Socket Security: Project Report"][];
-                  . as $name | any($strict[]; .context == $name and .integration_id == 156372))
+                  . as $name | any($checks[].required_status_checks[];
+                    .context == $name and .integration_id == 156372))
               ' <<< "$rules" >/dev/null; then
                 strict=true
               fi
