@@ -35,6 +35,12 @@ const REALITY_MIN_INTERVAL_MS = 2000;
 const OREKI_REALITY_INTERVAL_PRE_RU_MS = 8000;
 const OREKI_REALITY_INTERVAL_CELESTIAL_MS = 15000;
 
+const FOUR_GLYPH_REQUIREMENTS = [
+  [16, glyph => glyph.strength >= 1.5],
+  [17, glyph => countValuesFromBitmask(glyph.effects) >= 2],
+  [18, glyph => glyph.level >= 10],
+];
+
 export const OrekiRealityAutomation = {
   _frame: 0,
   /** [R104 P0] 现实升级/符文的真实时间节流（毫秒），不再用被节拍放大的 _frame 取模。 */
@@ -210,7 +216,7 @@ export const OrekiRealityAutomation = {
         // 首次现实：与玩家点击按钮后走的是同一个函数，含种子锁定与起始/同伴符文
         processManualReality(false);
       } else {
-        autoReality();
+        autoReality(glyphs => this.chooseRewardGlyph(glyphs));
       }
       if (player.realities <= previousRealities) return false;
       this._lastRealityAt = Date.now();
@@ -554,6 +560,25 @@ export const OrekiRealityAutomation = {
     return removed;
   },
 
+  /** 在原版已生成的奖励中优先补齐尚无法组成四件套的符文要求。 */
+  chooseRewardGlyph(glyphs) {
+    if (glyphs.length <= 1) return undefined;
+    const ownedGlyphs = Glyphs.allGlyphs.filter(glyph => glyph.type !== "companion");
+    const needs = FOUR_GLYPH_REQUIREMENTS.filter(([id, qualifies]) =>
+      !RealityUpgrade(id).isAvailableForPurchase && !RealityUpgrade(id).isBought &&
+      ownedGlyphs.countWhere(qualifies) < 4);
+    let choice;
+    let bestScore = 0;
+    for (const [index, glyph] of glyphs.entries()) {
+      const score = needs.countWhere(([, qualifies]) => qualifies(glyph));
+      if (score > bestScore) {
+        bestScore = score;
+        choice = index;
+      }
+    }
+    return choice;
+  },
+
   /** 装到「恰好 1 个等级 ≥3」——RU9 的形态 */
   _glyphFormOne() {
     const active = Glyphs.activeWithoutCompanion;
@@ -631,9 +656,9 @@ export const OrekiRealityAutomation = {
         // 排在后面就会一直卡在「4 个符文」的形态里等 18；而且它自己再给一个符文槽，
         // 越早拿到越宽松。条件同样只有 `gainedRM ≥ 5000 && 0 装备`，与其它四条不冲突。
         if (!ready(24)) return this._glyphFormNone();
-        if (!ready(16)) return this._glyphFormFour(g => g.strength >= 1.5);
-        if (!ready(17)) return this._glyphFormFour(g => countValuesFromBitmask(g.effects) >= 2);
-        if (!ready(18)) return this._glyphFormFour(g => g.level >= 10);
+        for (const [id, qualifies] of FOUR_GLYPH_REQUIREMENTS) {
+          if (!ready(id)) return this._glyphFormFour(qualifies);
+        }
         return 0;
       } finally {
         player.options.confirmations.glyphReplace = savedConfirm;

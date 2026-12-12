@@ -276,9 +276,9 @@ export function getRealityProps(isReset, alreadyGotGlyph = false) {
   });
 }
 
-export function autoReality() {
+export function autoReality(chooseRewardGlyph) {
   if (GlyphSelection.active || !isRealityAvailable()) return;
-  beginProcessReality(getRealityProps(false, false));
+  beginProcessReality(getRealityProps(false, false), chooseRewardGlyph);
 }
 
 function updateRealityRecords(realityProps) {
@@ -363,7 +363,7 @@ function giveRealityRewards(realityProps) {
 
 // Due to simulated realities taking a long time in late game, this function might not immediately
 // reality, but start an update loop that shows a progress bar.
-export function beginProcessReality(realityProps) {
+export function beginProcessReality(realityProps, chooseRewardGlyph) {
   if (realityProps.reset) {
     finishProcessReality(realityProps);
     return;
@@ -395,7 +395,8 @@ export function beginProcessReality(realityProps) {
     } else {
       for (let glyphNum = 0; glyphNum < glyphsToProcess; glyphNum++) {
         GlyphSelection.generate(GlyphSelection.choiceCount, glyphLevel);
-        GlyphSelection.select(Math.floor(Math.random() * GlyphSelection.choiceCount), false);
+        const choice = chooseRewardGlyph?.(GlyphSelection.glyphs);
+        GlyphSelection.select(choice ?? Math.floor(Math.random() * GlyphSelection.choiceCount), false);
       }
     }
     Glyphs.processSortingAfterReality();

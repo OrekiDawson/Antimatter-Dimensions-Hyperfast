@@ -500,3 +500,50 @@ test("同组五次现实保留基本符文词条覆盖与数量上限", async ({
   });
   expect(result).toEqual([]);
 });
+
+test("托管现实从原版候选保留尚缺稀有度和词条的符文", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#loading")).toBeHidden();
+  const result = await page.evaluate(() => {
+    GameIntervals.stop();
+    player.realities = 2;
+    player.reality.initialSeed = 7;
+    player.reality.seed = 7;
+    player.reality.perks.add(Perk.firstPerk.id);
+    Currency.eternityPoints.value = new Decimal("1e16000");
+    player.records.thisReality.maxEP = Currency.eternityPoints.value;
+    player.dilation.studies = [1, 2, 3, 4, 5, 6];
+    const automation = OrekiRealityAutomation;
+    automation._readySince = Date.now() - 60_000;
+    automation._lastRealityAt = 0;
+    const describe = glyph => ({
+      type: glyph.type, effects: glyph.effects, strength: glyph.strength, level: glyph.level,
+    });
+    let offered;
+    const generate = GlyphSelection.generate.bind(GlyphSelection);
+    GlyphSelection.generate = (...args) => {
+      generate(...args);
+      offered = GlyphSelection.glyphs.map(describe);
+    };
+    const originalRandom = Math.random;
+    Math.random = () => 0;
+    try {
+      const settled = automation.tryReality();
+      return {
+        settled, offered: offered ?? [],
+        owned: Glyphs.inventoryList.map(describe),
+      };
+    } finally {
+      Math.random = originalRandom;
+    }
+  });
+  expect(result.settled).toBe(true);
+  expect(result.offered).toHaveLength(4);
+  expect(result.owned).toHaveLength(1);
+  const quality = glyph => Number(glyph.strength >= 1.5) +
+    Number(glyph.effects > 0 && (glyph.effects & (glyph.effects - 1)) !== 0);
+  const bestQuality = Math.max(...result.offered.map(quality));
+  expect(bestQuality).toBeGreaterThan(quality(result.offered[0]));
+  expect(result.offered).toContainEqual(result.owned[0]);
+  expect(quality(result.owned[0])).toBe(bestQuality);
+});
