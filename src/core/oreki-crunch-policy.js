@@ -60,9 +60,11 @@ const GAIN_WAIT_LIMIT_MS = 180000;
 
 // EC2 禁用无限维度。十分钟后只有实际坍缩收益近期仍在增长，才有界延长。
 const EC2_BASE_WAIT_MS = 600_000;
+const EC11_GROW_WAIT_MS = 240_000;
 const EC2_MAX_WAIT_MS = 900_000;
 const EC2_RECENT_GROWTH_MS = 60_000;
 let ec2Growth = null;
+let ec11Growth = null;
 
 /**
  * [R99] 永恒层「成长窗口」自适应起点（毫秒），与 Android
@@ -205,6 +207,7 @@ function clearPolicyState() {
   epHighGrowStartedAt = null;
   epHighGrowBaseMaxAMLog10 = null;
   ec2Growth = null;
+  ec11Growth = null;
 }
 
 function synchronizeSave() {
@@ -372,6 +375,7 @@ export class OrekiCrunchPolicy {
       const eligibleChallenge = challenge && challenge.config.restriction === undefined &&
         !challenge.isFullyCompleted && !challenge.isGoalReached;
       if (!eligibleChallenge || challenge.id !== 2) ec2Growth = null;
+      if (!eligibleChallenge || challenge.id !== 11) ec11Growth = null;
       // 有次数或限时约束的挑战保留既有判据。其他挑战先比较原版实际结算收益。
       const challengeGain = eligibleChallenge && Player.canCrunch ? gainedInfinityPoints() : null;
       if (challengeGain && Currency.infinityPoints.value.plus(challengeGain).gte(challenge.currentGoal)) {
@@ -383,6 +387,10 @@ export class OrekiCrunchPolicy {
       // 等真实收益将 IP 推到挑战目标。区分有增长的窗口与停滞，保留原版结算入口。
       if (eligibleChallenge && challenge.id === 2) {
         return this.waitForEc2Growth(challenge.completions, challengeGain);
+      }
+      // EC11 的反物质产量需要时间爬升，低收益坍缩会反复清空增长。
+      if (eligibleChallenge && challenge.id === 11) {
+        return this.waitForEc11Growth(challenge.completions);
       }
       // [R104 P1] EP 高位 + 无法永恒：先压住坍缩让反物质峰值长大（见文件模块状态注释）。
       const epLog10 = Currency.eternityPoints.value.log10();
@@ -513,6 +521,20 @@ export class OrekiCrunchPolicy {
       return { allow: true, reason: "stall-eternity-grow" };
     }
     return { allow: false, reason: "eternity-grow" };
+  }
+
+  static waitForEc11Growth(completions) {
+    const now = monotonicNowMs();
+    const marker = readCrunchMarker();
+    if (!ec11Growth || ec11Growth.completions !== completions || crunchConsumedSince(ec11Growth.marker, marker)) {
+      ec11Growth = { completions, startedAt: now, marker };
+    }
+    ec11Growth.marker = marker;
+    if (now - ec11Growth.startedAt >= EC11_GROW_WAIT_MS) {
+      ec11Growth = null;
+      return { allow: true, reason: "stall-ec11-grow" };
+    }
+    return { allow: false, reason: "ec11-grow" };
   }
 
   /**
