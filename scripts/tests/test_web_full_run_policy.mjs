@@ -364,6 +364,21 @@ test("终局后确认回归才判 FAIL，确认不足保持 NOT RUN", () => {
   assert.equal(regressed.postEndgame, "FAIL");
 });
 
+test("终局后稳定性须同时取得持续观察和实际重载的证据", () => {
+  const evidence = {
+    gameEnd: true, gameEndWallSeconds: 10_000, totalWallSeconds: 10_130, maxWallSeconds: 10_800,
+    confirmSeconds: 120, requiredConfirmSeconds: 120, confirmRegressions: 0, firstRealityWallSeconds: 4_300,
+  };
+  assert.equal(buildGateSummary(evidence).postEndgame, "NOT RUN");
+  assert.equal(buildGateSummary({ ...evidence, postEndgameReload: "PASS" }).postEndgame, "PASS");
+  assert.equal(buildGateSummary({ ...evidence, postEndgameReload: "PASS", confirmSeconds: 119 }).postEndgame, "NOT RUN");
+  const failedReload = buildGateSummary({ ...evidence, postEndgameReload: "FAIL" });
+  assert.equal(failedReload.postEndgame, "FAIL");
+  assert.equal(failedReload.endgame, "PASS");
+  assert.equal(overallResult(failedReload, evidence), "POST-ENDGAME-FAIL");
+  assert.equal(failedReload.saveCompatibility, "NOT RUN");
+});
+
 test("运行错误必须覆盖 GAMEEND-PASS", () => {
   const gates = buildGateSummary({
     gameEnd: true,

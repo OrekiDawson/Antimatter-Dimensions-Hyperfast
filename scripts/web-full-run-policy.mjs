@@ -207,6 +207,7 @@ export function buildGateSummary({
   confirmSeconds,
   requiredConfirmSeconds = 120,
   confirmRegressions,
+  postEndgameReload,
   firstRealityWallSeconds,
   realityObservation,
 }) {
@@ -222,11 +223,10 @@ export function buildGateSummary({
 
   let postEndgame = "NOT RUN";
   if (gameEnd === true) {
-    if (confirmRegressions > 0) {
+    if (confirmRegressions > 0 || postEndgameReload === "FAIL") {
       postEndgame = "FAIL";
-    } else if (confirmSeconds >= requiredConfirmSeconds) {
-      // 仅持续观察 isGameEnd 不能证明终局后的存档保存、重载和状态恢复。
-      postEndgame = "NOT RUN";
+    } else if (confirmSeconds >= requiredConfirmSeconds && postEndgameReload === "PASS") {
+      postEndgame = "PASS";
     }
   }
 
