@@ -1621,9 +1621,9 @@ export const OrekiEternityAutomation = {
       let did = false;
       if (Replicanti.galaxies.bought < 1) {
         if (Replicanti.galaxies.max < 1) {
-          // 上限升级（1e170 IP 起，成本对当前进度可以忽略）
+          // 按原版价格购买，上限实际增加后才记录这次动作。
           ReplicantiUpgrade.galaxies.purchase();
-          did = true;
+          did = Replicanti.galaxies.max >= 1;
         }
         // `replicantiGalaxy()` 内部自己做 canBuyMore（复制器数量 ≥ 1.8e308）校验
         if (Replicanti.galaxies.max >= 1) {
@@ -1638,8 +1638,7 @@ export const OrekiEternityAutomation = {
         // 若留到 20 帧一次的 EC 循环再买，`requirementCurrent` 缓存早被
         // `invalidateCachedRequirements()` 清掉，又要重新攒 —— 与 AD16 修的是同一类
         // 「同帧被重置冲掉」问题。
-        study.purchase();
-        did = true;
+        did = study.purchase() === true || did;
       }
       return did;
     } catch (e) {
@@ -1765,7 +1764,6 @@ export const OrekiEternityAutomation = {
     this._frame++;
     let studies = 0;
     let dilation = 0;
-    let ec = false;
     // [R104 P0] 帧计数节流在 runCycle 统一节拍下会被放大 100~1000 倍：
     // tick() 实际约 45s 才被服务一次（探针 diag-frame-20261113-0125：_frame 90s 只涨 2），
     // 于是 _frame%30 变成 ~22 分钟才买一次研究、_frame%20 变成 ~15 分钟才试一次 EC。
@@ -1782,11 +1780,11 @@ export const OrekiEternityAutomation = {
         dilation = this.buyDilationStudies();
       }
     }
-    this.tryReplicantiGalaxyForEc6();
+    let ec = this.tryReplicantiGalaxyForEc6();
     // EC 的进入会触发 eternity 重置；真实时间 2s 节流（原先按帧计数）
     if (nowMs - (this._lastEcTickAt || 0) >= 2000) {
       this._lastEcTickAt = nowMs;
-      ec = this.buyEcStudiesAndStart();
+      ec = this.buyEcStudiesAndStart() || ec;
     }
     return { dims, tt, upgrades, studies, dilation, ec, ec8 };
   },
