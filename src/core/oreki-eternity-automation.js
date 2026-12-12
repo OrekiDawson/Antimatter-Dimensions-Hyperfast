@@ -655,6 +655,14 @@ export const OrekiEternityAutomation = {
    */
   buyEcStudiesAndStart() {
     try {
+      // 下一次大坍缩已足以支付 EC6 的星系上限时，先留出兑现收益的窗口。
+      // 其他挑战入场会重置余额，已选关卡仍由原版入口处理。
+      if (this.nextUnfinishedEcId() === 6 && this.ecEntryPending() &&
+          TimeStudy.eternityChallenge(6).isAffordable && Player.canCrunch &&
+          Currency.infinityPoints.value.plus(gainedInfinityPoints()).gte(ReplicantiUpgrade.galaxies.cost)) {
+        return false;
+      }
+
       if (player.challenge.eternity.unlocked === 0 && !EternityChallenge.isRunning &&
           EternityChallenge(10).completions === 0) {
         // 首次现实前，EC10 的奖励能帮助推进 EC7 的第二档；现实后，EC10 解锁膨胀复兴所需的末行研究。
