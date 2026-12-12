@@ -294,6 +294,7 @@ player.challenge.eternity.unlocked = 0;
     id,
     get completions() { return env.ecCompletions[id - 1] || 0; },
     get maxCompletions() { return 5; },
+    get isFullyCompleted() { return this.completions >= this.maxCompletions; },
     get isRunning() { return false; },
     get isUnlocked() { return player.challenge.eternity.unlocked === id; },
     start(_auto, onEntryEternity) {
@@ -367,6 +368,21 @@ player.challenge.eternity.unlocked = 0;
     entryPurchase = undefined;
     check(label, A.buyEcStudiesAndStart() === true && started === challenge &&
       (typeof entryPurchase === "function") === expected);
+  }
+
+  for (const [label, realities, ec11Full, canBuy, selected, expected] of [
+    ["首现实前 EC12 可以购买时优先入场", 0, true, true, 0, 12],
+    ["EC12 暂不可购买时继续其他挑战", 0, true, false, 0, 3],
+    ["EC11 尚未完成时保留挑战顺序", 0, false, true, 0, 3],
+    ["已选择 EC3 时保留玩家选择", 0, true, true, 3, 3],
+    ["完成现实后保留常规挑战顺序", 1, true, true, 0, 3],
+  ]) {
+    env.ecCompletions = [5, 5, 1, 0, 0, 0, 0, 0, 0, 0, ec11Full ? 5 : 4, 3];
+    player.realities = realities;
+    player.challenge.eternity.unlocked = selected;
+    buyableIds = canBuy ? [3, 12] : [3];
+    started = 0;
+    check(label, A.buyEcStudiesAndStart() === true && started === expected);
   }
 
   TimeStudy.dilation = { isBought: false };

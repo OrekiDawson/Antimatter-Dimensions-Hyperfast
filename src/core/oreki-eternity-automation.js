@@ -682,6 +682,14 @@ export const OrekiEternityAutomation = {
         if (ec3Study.canBeBought) ec3Study.purchase(true);
       }
 
+      // 首次现实所需的 EC12 已可购买时，先完成膨胀前置。
+      if (!PlayerProgress.realityUnlocked() && player.challenge.eternity.unlocked === 0 &&
+          !EternityChallenge.isRunning && EternityChallenge(11).isFullyCompleted &&
+          !EternityChallenge(12).isFullyCompleted) {
+        const ec12Study = TimeStudy.eternityChallenge(12);
+        if (ec12Study.canBeBought) ec12Study.purchase(true);
+      }
+
       // 首次现实前，先完成能解锁研究 181 的 EC3，再由调度器主动买入 EC7 和 EC9。
       // 研究 181 提供真实的被动无限点数，两关仍按原版条件购买、启动及结算。
       const prioritizeEc3 = !PlayerProgress.realityUnlocked() &&
