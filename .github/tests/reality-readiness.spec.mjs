@@ -501,6 +501,33 @@ test("同组五次现实保留基本符文词条覆盖与数量上限", async ({
   expect(result).toEqual([]);
 });
 
+test("稀有度四件套凑不齐时仍准备可用的双词条四件套", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#loading")).toBeHidden();
+  const result = await page.evaluate(() => {
+    GameIntervals.stop();
+    player.reality.upgradeBits |= (1 << RealityUpgrade(9).id) | (1 << RealityUpgrade(24).id);
+    Glyphs.refreshActive();
+    for (const strength of [1.6, 1.4, 1.3, 1.2]) {
+      const glyph = GlyphGenerator.startingGlyph({ actualLevel: 20, rawLevel: 20 });
+      glyph.strength = strength;
+      glyph.effects = makeGlyphEffectBitmask(["powerpow", "powermult"]);
+      Glyphs.addToInventory(glyph);
+    }
+    const run = player.records.thisReality;
+    const counter = player.realities;
+    const prepared = OrekiRealityAutomation.satisfyGlyphRequirements();
+    const repeated = OrekiRealityAutomation.satisfyGlyphRequirements();
+    return {
+      prepared, repeated,
+      rare: RealityUpgrade(16).config.checkRequirement(),
+      multi: RealityUpgrade(17).config.checkRequirement(),
+      sameReality: player.records.thisReality === run && player.realities === counter,
+    };
+  });
+  expect(result).toEqual({ prepared: 4, repeated: 0, rare: false, multi: true, sameReality: true });
+});
+
 test("托管现实从原版候选保留尚缺稀有度和词条的符文", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#loading")).toBeHidden();

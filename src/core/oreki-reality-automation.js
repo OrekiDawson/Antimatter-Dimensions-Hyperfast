@@ -657,7 +657,10 @@ export const OrekiRealityAutomation = {
         // 越早拿到越宽松。条件同样只有 `gainedRM ≥ 5000 && 0 装备`，与其它四条不冲突。
         if (!ready(24)) return this._glyphFormNone();
         for (const [id, qualifies] of FOUR_GLYPH_REQUIREMENTS) {
-          if (!ready(id)) return this._glyphFormFour(qualifies);
+          if (ready(id)) continue;
+          const equipped = this._glyphFormFour(qualifies);
+          // 保留已凑齐的装备等待现实结算；无法凑齐时继续尝试其他要求。
+          if (equipped > 0 || Glyphs.activeWithoutCompanion.countWhere(qualifies) === 4) return equipped;
         }
         return 0;
       } finally {
