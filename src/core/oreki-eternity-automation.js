@@ -786,8 +786,8 @@ export const OrekiEternityAutomation = {
       // Android 同源门禁：OrekiAutoEternityGate.challengeAutoStartAllowed()。
       // [R114-03] 统一走单一门禁 realEternityAllowed()（与 dilation/celestial 的 5 处同源）。
       if (!this.realEternityAllowed()) return false;
-      // 首次 EC2 入场会真实发放 EP。先用刚结算的 EP 购买时间维度，再进入挑战。
-      const investEntryReward = unlockedId === 2 && challenge.completions === 0 && !PlayerProgress.realityUnlocked();
+      // 首次现实前的 EC2 入场会真实发放 EP。先用刚结算的 EP 购买时间维度，再进入挑战。
+      const investEntryReward = unlockedId === 2 && !PlayerProgress.realityUnlocked();
       return challenge.start(true, investEntryReward ? () => this.buyTimeDimensions() : undefined) === true;
     } catch (e) {
       this._err("buyEcStudiesAndStart", e);

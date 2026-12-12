@@ -357,7 +357,7 @@ player.challenge.eternity.unlocked = 0;
   }
   for (const [label, challenge, completions, realities, expected] of [
     ["首次现实前的首档 EC2 接续购买时间维度", 2, 0, 0, true],
-    ["后续 EC2 档位保持原入场顺序", 2, 1, 0, false],
+    ["首次现实前的后续 EC2 档位也接续购买时间维度", 2, 2, 0, true],
     ["现实后 EC2 保持原入场顺序", 2, 0, 1, false],
     ["其他挑战保持原入场顺序", 3, 0, 0, false],
   ]) {
